@@ -1909,27 +1909,94 @@ if(LIVE){
   window.RN.on("error", e=>{ if(/PERMISSION_DENIED|permission/i.test(e.code)) toast("Tiada kebenaran Firebase. Pastikan UID anda ada dalam /admins dan rules telah di-publish."); else toast(`${e.what} gagal`); });
 }
 else if(sessionStorage.getItem("rumangopi-admin-auth")==="1") enter(); else pins[0].focus();
-const PUSH_ERR={"push/install":"Di iPhone/iPad, pasang dashboard ke skrin utama dahulu (Kongsi → Add to Home Screen)","push/unsupported":"Pelayar ini tidak menyokong notifikasi push",
-  "push/denied":"Kebenaran notifikasi ditolak. Benarkan dalam tetapan pelayar","push/login":"Sila log masuk dahulu",
-  "push/server":"Server push belum disetup. Tambah VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY di Vercel"};
-let adminPushOn=false;
+const PUSH_ERR={
+  "push/install":"Di iPhone/iPad, pasang dashboard ke skrin utama dahulu (Kongsi → Add to Home Screen)",
+  "push/unsupported":"Pelayar ini tidak menyokong notifikasi push",
+  "push/denied":"Kebenaran notifikasi ditolak. Benarkan dalam tetapan pelayar",
+  "push/login":"Sila log masuk dahulu",
+  "push/server":"Server push belum disetup. Tambah VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY",
+  "push/timeout":"Sambungan terlalu lama. Sila cuba lagi",
+  "push/service":"Perkhidmatan notifikasi pelayar sibuk. Sila cuba lagi",
+  "push/db":"Gagal simpan tetapan notifikasi. Semak sambungan internet"
+};
+let adminPushOn=false, adminPushBusy=false, adminPushLabel="", adminPushTestBusy=false;
+function paintAdminPush(){
+  const push=window.RN.push;
+  const perm=push?.permission?.()||"unsupported";
+  const blocked=perm==="denied";
+  const b=$("#adminPushBtn");
+  if(b){
+    b.hidden=!push;
+    b.disabled=adminPushBusy;
+    b.classList.toggle("red",!adminPushOn && !adminPushBusy);
+    b.classList.toggle("ghost",adminPushOn || adminPushBusy);
+    const sp=b.querySelector("span");
+    if(sp) sp.textContent=adminPushBusy ? adminPushLabel : adminPushOn ? "Notifikasi aktif" : blocked ? "Notifikasi disekat" : "Hidupkan notifikasi";
+  }
+  const st=$("#pushState");
+  if(st){
+    st.textContent=adminPushBusy ? adminPushLabel.toLowerCase()
+      : !push?.supported ? (push?.needsInstall?"perlu pasang ke skrin utama":"tidak disokong")
+      : blocked ? "disekat di pelayar"
+      : adminPushOn ? "aktif di peranti ini" : "belum aktif";
+  }
+  const ob=$("#pushOnBtn");
+  if(ob){
+    ob.disabled=adminPushBusy;
+    ob.classList.toggle("red",!adminPushOn && !adminPushBusy);
+    ob.classList.toggle("ghost",adminPushOn || adminPushBusy);
+    ob.innerHTML=`${icon("bell")}${adminPushBusy ? adminPushLabel : adminPushOn ? "Matikan di peranti ini" : "Hidupkan di peranti ini"}`;
+  }
+  const tb=$("#pushTestBtn");
+  if(tb){
+    tb.disabled=adminPushTestBusy || adminPushBusy;
+    tb.textContent=adminPushTestBusy?"Menghantar…":"Hantar ujian";
+  }
+}
 async function refreshAdminPush(){
   try{ adminPushOn=!!(await window.RN.push?.isOn()); }catch(e){ adminPushOn=false; }
-  const b=$("#adminPushBtn"); if(b){ b.hidden=!window.RN.push; b.classList.toggle("red",!adminPushOn); b.querySelector("span").textContent=adminPushOn?"Notifikasi aktif":"Hidupkan notifikasi"; }
-  const st=$("#pushState"); if(st) st.textContent=adminPushOn?"aktif di peranti ini":"belum aktif";
-  const ob=$("#pushOnBtn"); if(ob) ob.innerHTML=`${icon("bell")}${adminPushOn?"Matikan di peranti ini":"Hidupkan di peranti ini"}`;
+  paintAdminPush();
 }
 async function adminPush(){
+  if(adminPushBusy || !window.RN.push) return;
+  const turningOff=adminPushOn;
+  adminPushBusy=true;
+  adminPushLabel=turningOff?"Mematikan…":"Menghidupkan…";
+  paintAdminPush();
   try{
-    if(adminPushOn){ await window.RN.push.disable(); toast("Notifikasi dimatikan di peranti ini"); }
-    else{ await window.RN.push.enable(); toast("Notifikasi pesanan dihidupkan 🔔"); }
-  }catch(e){ toast(PUSH_ERR[e?.code]||"Gagal hidupkan notifikasi"); }
-  refreshAdminPush();
+    if(turningOff){
+      await window.RN.push.disable();
+      adminPushOn=false;
+      toast("Notifikasi dimatikan di peranti ini");
+    }else{
+      await window.RN.push.enable();
+      adminPushOn=true;
+      toast("Notifikasi pesanan dihidupkan 🔔");
+    }
+  }catch(e){
+    toast(PUSH_ERR[e?.code]||"Gagal kemas kini notifikasi");
+    try{ adminPushOn=!!(await window.RN.push.isOn()); }catch(_){ adminPushOn=turningOff; }
+  }finally{
+    adminPushBusy=false;
+    adminPushLabel="";
+    paintAdminPush();
+  }
 }
 async function adminPushTest(){
-  try{ const r=await window.RN.push.test(); toast(r&&r.sent?`Ujian dihantar ke ${r.sent} peranti`:"Tiada peranti aktif. Hidupkan notifikasi dahulu"); }
-  catch(e){ toast(e?.detail==="not-configured"?"Server push belum disetup (env Vercel)":"Gagal hantar ujian"); }
+  if(adminPushTestBusy || adminPushBusy || !window.RN.push) return;
+  adminPushTestBusy=true;
+  paintAdminPush();
+  try{
+    const r=await window.RN.push.test();
+    toast(r&&r.sent?`Ujian dihantar ke ${r.sent} peranti`:"Tiada peranti aktif. Hidupkan notifikasi dahulu");
+  }catch(e){
+    toast(e?.detail==="not-configured"?"Server push belum disetup":PUSH_ERR[e?.code]||"Gagal hantar ujian");
+  }finally{
+    adminPushTestBusy=false;
+    paintAdminPush();
+  }
 }
+if(LIVE) document.addEventListener("visibilitychange",()=>{ if(!document.hidden && !adminPushBusy && window.RN.user) refreshAdminPush(); });
 function renderLiveInfo(){
   const t=$("#dataTile"); if(!t) return;
   t.innerHTML=`<h3>Firebase <small>rumangopi-app</small></h3>
@@ -1938,8 +2005,8 @@ function renderLiveInfo(){
     <div class="row" style="flex-wrap:wrap"><button class="btn ghost" data-action="exportCSV"><svg class="i" data-ic="download"></svg>Eksport ahli (CSV)</button></div>
     <h3 style="margin-top:20px">Notifikasi push <small id="pushState">—</small></h3>
     <p class="note" style="margin-top:0">Dapat notifikasi di peranti ini setiap kali ada pesanan baru, walaupun dashboard ditutup. Di iPhone/iPad, pasang dashboard ke skrin utama dahulu.</p>
-    <div class="row" style="flex-wrap:wrap"><button class="btn red" data-action="adminPush" id="pushOnBtn"><svg class="i" data-ic="bell"></svg>Hidupkan di peranti ini</button><button class="btn ghost" data-action="adminPushTest">Hantar ujian</button></div>`;
-  hydrate(t); refreshAdminPush();
+    <div class="row" style="flex-wrap:wrap"><button class="btn red" data-action="adminPush" id="pushOnBtn"><svg class="i" data-ic="bell"></svg>Hidupkan di peranti ini</button><button class="btn ghost" data-action="adminPushTest" id="pushTestBtn">Hantar ujian</button></div>`;
+  hydrate(t); paintAdminPush(); refreshAdminPush();
 }
 </script>
 </body>

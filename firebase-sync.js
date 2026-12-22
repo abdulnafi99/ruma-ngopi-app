@@ -189,20 +189,91 @@ RN.logoutUser = async () => { await RN.push?.disable(true).catch(() => {}); stop
 
 /* ---------- Push notification (Web Push + /api/push) ---------- */
 const PUSH_ROLE = ROLE === "admin" ? "admin" : "user";
+const PUSH_API = "/api/push";
+const PUSH_OFF_KEY = `rumangopi-push-off-${PUSH_ROLE}`;
 const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && location.protocol.startsWith("http");
 const b64key = s => { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const withTimeout = (promise, ms, code = "push/timeout") => Promise.race([
+  promise,
+  new Promise((_, rej) => setTimeout(() => rej({ code }), ms)),
+]);
+const isPushOff = () => { try{ return localStorage.getItem(PUSH_OFF_KEY) === "1"; }catch(e){ return false; } };
+const setPushOff = off => { try{ if(off) localStorage.setItem(PUSH_OFF_KEY, "1"); else localStorage.removeItem(PUSH_OFF_KEY); }catch(e){} };
+let cachedVapidKey = null;
+let pushQueue = Promise.resolve();
+const runPushTask = fn => {
+  const next = pushQueue.then(fn, fn);
+  pushQueue = next.catch(() => {});
+  return next;
+};
 async function subId(endpoint){
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint));
   return Array.from(new Uint8Array(h).slice(0, 12), x => x.toString(16).padStart(2, "0")).join("");
 }
-async function swReg(){
-  const r = await navigator.serviceWorker.getRegistration() || await navigator.serviceWorker.register("sw.js");
-  return navigator.serviceWorker.ready.then(() => r);
+const roleSubKey = id => `${PUSH_ROLE}-${id}`;
+async function getSwReg(registerIfMissing = false){
+  let r = (await navigator.serviceWorker.getRegistration("./").catch(() => null))
+    || (await navigator.serviceWorker.getRegistration().catch(() => null));
+  if(!r && registerIfMissing){
+    r = await navigator.serviceWorker.register("sw.js");
+  }
+  if(!r) return null;
+  if(r.active) return r;
+  return withTimeout(navigator.serviceWorker.ready, 8000);
+}
+async function getVapidKey(){
+  if(cachedVapidKey) return cachedVapidKey;
+  const k = await withTimeout(fetch(`${PUSH_API}?key=1`, { cache: "no-store" }), 8000)
+    .then(r => r.ok ? r.json() : {})
+    .catch(() => ({}));
+  if(!k.publicKey) throw { code: "push/server" };
+  cachedVapidKey = k.publicKey;
+  return cachedVapidKey;
+}
+async function removeLegacyRoleSub(uid, id){
+  try{
+    const legacyRef = ref(db, `pushSubs/${uid}/${id}`);
+    const snap = await get(legacyRef);
+    const val = snap.val();
+    if(val && val.role === PUSH_ROLE) await remove(legacyRef);
+  }catch(e){}
 }
 async function saveSub(sub){
-  const u = auth.currentUser; if(!u || u.isAnonymous || !sub) return false;
-  await set(ref(db, `pushSubs/${u.uid}/${await subId(sub.endpoint)}`), { sub: clean(sub.toJSON()), role: PUSH_ROLE, ua: navigator.userAgent.slice(0, 140), ts: Date.now() });
+  const u = auth.currentUser;
+  if(!u || u.isAnonymous || !sub) return false;
+  const id = await subId(sub.endpoint);
+  await withTimeout(
+    set(ref(db, `pushSubs/${u.uid}/${roleSubKey(id)}`), {
+      sub: clean(sub.toJSON()), role: PUSH_ROLE, ua: navigator.userAgent.slice(0, 140), ts: Date.now()
+    }),
+    8000,
+    "push/db"
+  );
+  // Bersihkan kunci lama tanpa prefix peranan jika ia milik peranan sama
+  removeLegacyRoleSub(u.uid, id);
   return true;
+}
+async function ensureBrowserSub(reg){
+  let sub = await reg.pushManager.getSubscription();
+  if(sub) return sub;
+  const key = b64key(await getVapidKey());
+  try{
+    return await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }catch(err){
+    // Jika pelayar masih menyimpan langganan lama/terganggu semasa toggle pantas, cuba sekali lagi
+    if(err?.name === "InvalidStateError" || err?.name === "AbortError"){
+      const existing = await reg.pushManager.getSubscription().catch(() => null);
+      if(existing) return existing;
+      await new Promise(r => setTimeout(r, 300));
+      try{
+        return await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }catch(retryErr){
+        cachedVapidKey = null;
+        throw { code: "push/service", cause: retryErr?.message || String(retryErr) };
+      }
+    }
+    throw { code: "push/service", cause: err?.message || String(err) };
+  }
 }
 RN.push = {
   supported: pushOK,
@@ -210,33 +281,59 @@ RN.push = {
   needsInstall: /iphone|ipad|ipod/i.test(navigator.userAgent) && !(matchMedia("(display-mode: standalone)").matches || navigator.standalone),
   permission: () => ("Notification" in window ? Notification.permission : "unsupported"),
   async isOn(){
-    if(!pushOK) return false;
-    const r = await navigator.serviceWorker.getRegistration(); const s = r && await r.pushManager.getSubscription();
-    return !!s;
+    if(!pushOK || Notification.permission !== "granted" || isPushOff()) return false;
+    const r = await getSwReg(false);
+    const sub = r && await r.pushManager.getSubscription().catch(() => null);
+    if(!sub) return false;
+    const u = auth.currentUser;
+    if(!u || u.isAnonymous) return false;
+    try{
+      const id = await subId(sub.endpoint);
+      const [scoped, legacy] = await withTimeout(Promise.all([
+        get(ref(db, `pushSubs/${u.uid}/${roleSubKey(id)}`)),
+        get(ref(db, `pushSubs/${u.uid}/${id}`)),
+      ]), 6000);
+      const sv = scoped.val(), lv = legacy.val();
+      return (!!sv && sv.role === PUSH_ROLE) || (!!lv && lv.role === PUSH_ROLE);
+    }catch(e){
+      // Jika sambungan DB terganggu sementara, anggap aktif berdasarkan status lokal
+      return true;
+    }
   },
   async enable(){
     if(!pushOK) throw { code: RN.push.needsInstall ? "push/install" : "push/unsupported" };
     if(!auth.currentUser || auth.currentUser.isAnonymous) throw { code: "push/login" };
-    const p = await Notification.requestPermission();
-    if(p !== "granted") throw { code: "push/denied" };
-    const reg = await swReg();
-    let sub = await reg.pushManager.getSubscription();
-    if(!sub){
-      const k = await fetch("api/push?key=1").then(r => r.ok ? r.json() : {}).catch(() => ({}));
-      if(!k.publicKey) throw { code: "push/server" };
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(k.publicKey) });
+    // Minta kebenaran segera dalam user gesture hanya jika belum granted
+    let p = Notification.permission;
+    if(p !== "granted"){
+      p = await Notification.requestPermission();
     }
-    await saveSub(sub);
-    return true;
+    if(p !== "granted") throw { code: "push/denied" };
+    return runPushTask(async () => {
+      const reg = await getSwReg(true);
+      if(!reg) throw { code: "push/service" };
+      const sub = await ensureBrowserSub(reg);
+      await saveSub(sub);
+      setPushOff(false);
+      return true;
+    });
   },
-  /* forget=true: hanya buang dari akaun (cth. log keluar), langganan pelayar dikekalkan */
+  /* forget=true: hanya buang dari akaun (cth. log keluar), tanpa tandakan off pilihan peranti */
   async disable(forget){
-    if(!pushOK) return;
-    const r = await navigator.serviceWorker.getRegistration(); const sub = r && await r.pushManager.getSubscription();
-    if(!sub) return;
-    const u = auth.currentUser;
-    if(u && !u.isAnonymous) await remove(ref(db, `pushSubs/${u.uid}/${await subId(sub.endpoint)}`)).catch(() => {});
-    if(!forget) await sub.unsubscribe().catch(() => {});
+    if(!forget) setPushOff(true);
+    if(!pushOK) return false;
+    return runPushTask(async () => {
+      const r = await getSwReg(false);
+      const sub = r && await r.pushManager.getSubscription().catch(() => null);
+      const u = auth.currentUser;
+      if(sub && u && !u.isAnonymous){
+        const id = await subId(sub.endpoint);
+        await withTimeout(remove(ref(db, `pushSubs/${u.uid}/${roleSubKey(id)}`)), 8000, "push/db").catch(() => {});
+        await removeLegacyRoleSub(u.uid, id);
+      }
+      // Jangan panggil sub.unsubscribe() supaya hidupkan semula sentiasa pantas & tidak rosakkan peranan lain pada pelayar sama
+      return true;
+    });
   },
   test: () => RN.notify("test", { role: PUSH_ROLE }, true),
 };
@@ -244,18 +341,19 @@ RN.push = {
 RN.notify = async (event, data = {}, wait = false) => {
   try{
     const u = auth.currentUser; if(!u || u.isAnonymous) return null;
-    const res = await fetch("api/push", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + await u.getIdToken() },
+    const res = await fetch(PUSH_API, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + await u.getIdToken() },
       body: JSON.stringify({ event, ...data }) });
     const out = await res.json().catch(() => ({}));
     if(!res.ok && wait) throw { code: "push/server", status: res.status, detail: out.error };
     return out;
   }catch(e){ if(wait) throw e; return null; }
 };
-/* Bila log masuk: jika telefon ini sudah benarkan notifikasi, pautkan ke akaun semasa */
+/* Bila log masuk: jika telefon ini sudah benarkan notifikasi & tidak dimatikan pengguna, pautkan ke akaun semasa */
 async function resyncPush(){
   try{
-    if(!pushOK) return;
-    const r = await navigator.serviceWorker.getRegistration(); const sub = r && await r.pushManager.getSubscription();
+    if(!pushOK || Notification.permission !== "granted" || isPushOff()) return;
+    const r = await getSwReg(false);
+    const sub = r && await r.pushManager.getSubscription().catch(() => null);
     if(sub) await saveSub(sub);
   }catch(e){}
 }
