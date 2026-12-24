@@ -86,7 +86,7 @@ module.exports = async function handler(req, res){
   }
   if(req.method !== "POST") return res.status(405).json({ error: "method-not-allowed" });
   let c;
-  try{ c = init(); }catch(e){ console.error(e); return res.status(500).json({ error: "not-configured", detail: e.message }); }
+  try{ c = init(); }catch(e){ console.error(e); return res.status(500).json({ error: "not-configured" }); }
   const { db, auth } = c;
 
   const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -111,7 +111,7 @@ module.exports = async function handler(req, res){
       const o = await waitFor(db, `orders/${safeNo}`, () => true);
       if(!o) return res.status(404).json({ error: "order-not-found" });
       const mine = await val(db, `users/${uid}/memberId`);
-      if(o.memberId !== mine && !isAdmin) return res.status(403).json({ error: "forbidden" });
+      if((!mine || o.memberId !== mine) && !isAdmin) return res.status(403).json({ error: "forbidden" });
       const items = Array.isArray(o.items) ? o.items.length : Object.keys(o.items || {}).length;
       const r = await sendTo(db, await adminUids(db), "admin", {
         title: `Pesanan baru #${o.no}`,

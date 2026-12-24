@@ -33,7 +33,7 @@
         "ts"
       ],
       "$no": {
-        ".write": "auth != null && ((auth.uid === 'cqFIzYAssCX2HIcbdHFMyvbF0q33' || root.child('admins').child(auth.uid).val() === true) || (newData.child('memberId').val() === root.child('users').child(auth.uid).child('memberId').val() && (!data.exists() || data.child('memberId').val() === newData.child('memberId').val())))",
+        ".write": "auth != null && ((auth.uid === 'cqFIzYAssCX2HIcbdHFMyvbF0q33' || root.child('admins').child(auth.uid).val() === true) || (!data.exists() && newData.child('memberId').val() === root.child('users').child(auth.uid).child('memberId').val()))",
         ".validate": "newData.hasChildren(['no', 'ts', 'memberId', 'items', 'total', 'status'])"
       }
     },
@@ -44,7 +44,7 @@
         "ts"
       ],
       "$code": {
-        ".write": "auth != null && ((auth.uid === 'cqFIzYAssCX2HIcbdHFMyvbF0q33' || root.child('admins').child(auth.uid).val() === true) || (newData.child('id').val() === root.child('users').child(auth.uid).child('memberId').val() && (!data.exists() || data.child('id').val() === newData.child('id').val())))"
+        ".write": "auth != null && ((auth.uid === 'cqFIzYAssCX2HIcbdHFMyvbF0q33' || root.child('admins').child(auth.uid).val() === true) || (!data.exists() && newData.child('id').val() === root.child('users').child(auth.uid).child('memberId').val()))"
       }
     },
     "counters": {

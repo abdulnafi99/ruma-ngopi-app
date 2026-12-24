@@ -68,11 +68,15 @@ let unsubs = [];
 const storeReady = {};
 function pushList(k, path, idField, list){
   if(!Array.isArray(list)) return;
-  const base = new Map(arr(RN.baseline[k]).map(x => [x && x[idField], JSON.stringify(x)]));
+  const prevBase = RN.baseline[k];
+  const base = new Map(arr(prevBase).map(x => [x && x[idField], JSON.stringify(x)]));
   const upd = {};
   list.forEach(x => { if(x && x[idField] && base.get(x[idField]) !== JSON.stringify(x)) upd[x[idField]] = clean(x); });
   RN.baseline[k] = list;
-  if(Object.keys(upd).length) update(ref(db, path), upd).catch(fail(`Simpan ${path}`));
+  if(Object.keys(upd).length) update(ref(db, path), upd).catch(err => {
+    if(RN.baseline[k] === list) RN.baseline[k] = prevBase;
+    fail(`Simpan ${path}`)(err);
+  });
 }
 /* Gambar item & promosi di Firestore (modul berasingan; jika gagal, bahagian lain tetap jalan) */
 let media = null; const mediaQueue = [];

@@ -928,7 +928,7 @@ function monthPoints(){
 function tierInfo(){
   const t=CONFIG.tiers; let i=0; t.forEach((x,k)=>{ if(S.lifetime>=x.min) i=k; });
   const next=t[i+1];
-  return { name:t[i].name, next, pct: next ? (S.lifetime-t[i].min)/(next.min-t[i].min) : 1, need: next ? next.min-S.lifetime : 0 };
+  return { name:t[i].name, next, pct: next && next.min>t[i].min ? (S.lifetime-t[i].min)/(next.min-t[i].min) : 1, need: next ? next.min-S.lifetime : 0 };
 }
 
 /* =========================================================
@@ -954,7 +954,7 @@ function render(){
   $("#h-dots").innerHTML = Array.from({length:T},(_,i)=>`<i class="${i<S.stamps?"on":""}"></i>`).join("");
   const next = CONFIG.rewards.filter(r=>r.pts>S.points).sort((a,b)=>a.pts-b.pts)[0] || [...CONFIG.rewards].sort((a,b)=>b.pts-a.pts)[0];
   $("#h-next").textContent = next ? next.name : "Tiada ganjaran";
-  $("#h-next-bar").style.width = next ? Math.min(100, S.points/next.pts*100)+"%" : "0";
+  $("#h-next-bar").style.width = next ? (next.pts>0 ? Math.min(100, S.points/next.pts*100) : 100)+"%" : "0";
   $("#h-next-txt").textContent = next ? `${fmt(Math.min(S.points,next.pts))} / ${fmt(next.pts)}` : "—";
   // COP
   const qrText = `${CONFIG.brand.toUpperCase()}:${S.memberId}`;
@@ -991,7 +991,7 @@ function render(){
   }).join("") || `<div class="tile span2 empty">Tiada ganjaran buat masa ini. Teruskan kumpul point!</div>`;
   // PROFIL
   $("#p-av").textContent = firstName()[0].toUpperCase();
-  $("#p-name").textContent = S.name;
+  $("#p-name").textContent = S.name || "Ahli";
   $("#p-id").textContent = S.phone ? fmtPhone(S.phone) : fmtId(S.memberId);
   $("#p-tier").textContent = tier.name;
   $("#p-tier-bar").style.width = (tier.pct*100)+"%";
@@ -1012,7 +1012,7 @@ function renderPromos(){
   box.hidden = !PROMOS.length;
   $("#promoTrack").innerHTML = PROMOS.map((p,i)=>`
     <button class="promo-slide" data-promo="${i}" aria-label="${esc(p.title||"Promosi")}">
-      <img src="${p.img}" alt="" ${i?'loading="lazy"':""} decoding="async">
+      <img src="${typeof p.img==="string"&&p.img.startsWith("data:image/")?p.img:""}" alt="" ${i?'loading="lazy"':""} decoding="async">
       ${p.badge?`<span class="tagp">${esc(p.badge)}</span>`:""}
       ${p.title||p.sub?`<span class="cap">${p.title?`<b>${esc(p.title)}</b>`:""}${p.sub?`<span>${esc(p.sub)}</span>`:""}</span>`:""}
       ${p.link&&p.link.type&&p.link.type!=="none"?`<span class="go">${icon("chev","width:18px;height:18px")}</span>`:""}
@@ -1022,7 +1022,7 @@ function renderPromos(){
   if(PROMOS.length>1) promoTimer=setInterval(()=>{ if(document.hidden||!$("#s-home").classList.contains("active")) return; const t=$("#promoTrack"); promoIdx=(promoIdx+1)%PROMOS.length; t.scrollTo({left:promoIdx*(t.clientWidth+10),behavior:"smooth"}); }, 4500);
 }
 $("#promoTrack").addEventListener("scroll", ()=>{
-  const t=$("#promoTrack"), i=Math.round(t.scrollLeft/(t.clientWidth+10)); promoIdx=i;
+  const t=$("#promoTrack"), i=Math.round(t.scrollLeft/((t.clientWidth||1)+10)); promoIdx=i;
   $$("#promoDots i").forEach((d,k)=>d.classList.toggle("on",k===i));
 }, { passive:true });
 $("#promoTrack").addEventListener("touchstart", ()=>{ clearInterval(promoTimer); }, { passive:true });
@@ -1070,7 +1070,7 @@ function closeSheet(fromPop){
 }
 let toastT;
 function toast(msg){
-  const t=$("#toast"); t.innerHTML = icon("check","width:18px;height:18px")+`<span>${msg}</span>`;
+  const t=$("#toast"); t.innerHTML = icon("check","width:18px;height:18px")+`<span>${esc(msg)}</span>`;
   t.classList.add("show"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("show"),2600);
   if(navigator.vibrate) navigator.vibrate(18);
 }
@@ -1232,7 +1232,7 @@ function renderMenu(){
   $("#m-cats").innerHTML=cats.map(c=>`<button class="cat ${c===menuCat?"on":""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
   const list=items.filter(p=>menuCat==="Semua"||(p.cat||"Lain-lain")===menuCat);
   $("#m-grid").innerHTML=list.map((p,i)=>`
-    <button class="tile prod" data-prod="${p.id}">
+    <button class="tile prod" data-prod="${esc(p.id)}">
       ${imgOf(p) ? `<div class="pic img"><img class="bg" src="${imgOf(p)}" alt="" aria-hidden="true" loading="lazy" decoding="async"><img class="fg" src="${imgOf(p)}" alt="" loading="lazy" decoding="async"></div>` : `<div class="pic"${picStyle(p)}>${icon(p.icon||"cup")}</div>`}
       <b>${esc(p.name)}</b><span class="sub">${esc(p.desc||"")}</span>
       <div class="row2"><span class="pr">${(f=>`${f.from?'<small style="font-weight:500;font-size:10.5px">dari </small>':""}${rm2(f.v)}`)(fromPrice(p))}</span><span class="plus">${icon("plus")}</span></div>
@@ -1254,10 +1254,10 @@ function fromPrice(p){
 }
 function pickPrice(p){
   const pg=priceGroup(p);
-  let t = pg && pick.sel[pg.id] ? 0 : p.price;
+  let t = pg && pick.sel[pg.id] ? 0 : (+p.price||0);
   (p.groups||[]).forEach(g=>{
-    if(g.type==="single"){ const o=actOpts(g).find(o=>o.id===pick.sel[g.id]); if(o) t+=o.price; }
-    else actOpts(g).forEach(o=>{ t+=(pick.sel[g.id][o.id]||0)*o.price; });
+    if(g.type==="single"){ const o=actOpts(g).find(o=>o.id===pick.sel[g.id]); if(o) t+=(+o.price||0); }
+    else actOpts(g).forEach(o=>{ t+=(pick.sel[g.id][o.id]||0)*(+o.price||0); });
   });
   return t;
 }
@@ -1266,12 +1266,12 @@ function renderProduct(){
   const groups=(p.groups||[]).map(g=>{
     const opts=actOpts(g); if(!opts.length) return "";
     if(g.type==="single") return `<div class="grp"><div class="grp-h"><b>${esc(g.name)}</b><small class="${g.required?"req":""}">${g.required?"Pilih 1 · wajib":"Pilih 1 · pilihan"}</small></div>
-      <div class="opts">${opts.map(o=>`<label class="radio"><input type="radio" name="g-${g.id}" value="${o.id}" data-g="${g.id}" ${pick.sel[g.id]===o.id?"checked":""}><span>${esc(o.name)}</span><em>${g.priceMode==="set"?rm2(o.price):"+"+rm2(o.price)}</em></label>`).join("")}</div></div>`;
+      <div class="opts">${opts.map(o=>`<label class="radio"><input type="radio" name="g-${esc(g.id)}" value="${esc(o.id)}" data-g="${esc(g.id)}" ${pick.sel[g.id]===o.id?"checked":""}><span>${esc(o.name)}</span><em>${g.priceMode==="set"?rm2(o.price):"+"+rm2(o.price)}</em></label>`).join("")}</div></div>`;
     const tot=groupCount(g), full=g.max>0&&tot>=g.max;
     return `<div class="grp"><div class="grp-h"><b>${esc(g.name)}</b><small>${g.max>0?`Pilih sehingga ${g.max} · ${tot}/${g.max}`:`Pilihan · ${tot} dipilih`}</small></div>
       <div class="opts">${opts.map(o=>{const q=pick.sel[g.id][o.id]||0, hit=q>=(o.max||99);
         return `<div class="opt"><span class="n">${esc(o.name)}</span>
-          <div class="qs"><button type="button" data-g="${g.id}" data-o="${o.id}" data-q="-1" ${q?"":"disabled"} aria-label="Kurang ${esc(o.name)}">−</button><output>${q}</output><button type="button" class="${hit||full?"dim":""}" data-g="${g.id}" data-o="${o.id}" data-q="1" aria-label="Tambah ${esc(o.name)}">+</button></div>
+          <div class="qs"><button type="button" data-g="${esc(g.id)}" data-o="${esc(o.id)}" data-q="-1" ${q?"":"disabled"} aria-label="Kurang ${esc(o.name)}">−</button><output>${q}</output><button type="button" class="${hit||full?"dim":""}" data-g="${esc(g.id)}" data-o="${esc(o.id)}" data-q="1" aria-label="Tambah ${esc(o.name)}">+</button></div>
           <span class="meta"><span class="mono">+${rm2(o.price)}</span><span class="maxchip ${hit?"hit":""}">${hit?"Had dicapai":"Maks "+(o.max||"∞")}</span></span>
           ${limitNote===g.id+"/"+o.id?`<div class="limit-note">${esc(o.name)} hanya ${o.max} setiap item. Nak lebih? Tambah item ini ke troli, kemudian pilih lagi untuk item seterusnya.</div>`:""}
         </div>`;}).join("")}</div>
@@ -1284,7 +1284,10 @@ function renderProduct(){
     <div class="ps-foot"><button class="btn red block" data-action="addLine">Tambah ke troli · ${rm2(pickPrice(p))}</button></div>`;
 }
 function pickQty(gid,oid,d){
-  const p=CONFIG.menu.find(x=>x.id===pick.pid), g=p.groups.find(x=>x.id===gid), o=g.options.find(x=>x.id===oid);
+  if(!pick) return;
+  const p=CONFIG.menu.find(x=>x.id===pick.pid); if(!p) return;
+  const g=(p.groups||[]).find(x=>x.id===gid); if(!g) return;
+  const o=(g.options||[]).find(x=>x.id===oid); if(!o) return;
   const q=pick.sel[gid][oid]||0;
   if(d>0){
     if(q>=(o.max||99)){ limitNote=gid+"/"+oid; renderProduct(); if(navigator.vibrate) navigator.vibrate(30); return; }
@@ -1363,7 +1366,7 @@ function shopInfo(){
   openSheet(`
     <h2>Pickup di ${esc(CONFIG.brand)}</h2>
     <p>Pesanan diambil sendiri di kaunter. Tiada penghantaran.</p>
-    <div class="ck-box" style="display:flex;gap:10px">${icon("pin","width:18px;height:18px;color:var(--brand);flex:none")}<div>${esc(shopAddr())}${SHOP.maps?`<br><a href="${esc(SHOP.maps)}" target="_blank" rel="noopener">Buka di Google Maps →</a>`:""}</div></div>
+    <div class="ck-box" style="display:flex;gap:10px">${icon("pin","width:18px;height:18px;color:var(--brand);flex:none")}<div>${esc(shopAddr())}${/^https:\/\//i.test(SHOP.maps||"")?`<br><a href="${esc(SHOP.maps)}" target="_blank" rel="noopener">Buka di Google Maps →</a>`:""}</div></div>
     <div class="ck"><div class="ck-h">${icon("clock")}Waktu pickup <span class="open-chip ${st.now?"":"off"}" style="margin-left:auto">${esc(st.label)}</span></div>
       <div class="ck-box" style="padding:4px 14px">${order.map(d=>{const h=SHOP.hours[d];return `<div class="hours-row ${d===today?"today":""}"><span>${SHOPX.DAYS[d]}</span><span class="mono">${h.open&&SHOPX.toMin(h.to)>SHOPX.toMin(h.from)?`${SHOPX.fmt12(SHOPX.toMin(h.from))} – ${SHOPX.fmt12(SHOPX.toMin(h.to))}`:"Tutup"}</span></div>`;}).join("")}</div></div>
     <div style="height:16px"></div>
@@ -1383,7 +1386,7 @@ function openCart(){
     <h2>Troli anda</h2><p>Pickup sahaja: ambil sendiri di kaunter ${esc(CONFIG.brand)}.</p>
     <div>${cart.map((c,i)=>`<div class="cart-line"><span class="q">1×</span><div class="d"><b>${esc(c.name)}</b><span>${esc(c.opts||"Tiada pilihan tambahan")}</span></div><span class="pr">${rm2(c.price)}</span><button class="rm" data-rmline="${i}" aria-label="Buang ${esc(c.name)}">${icon("trash","width:17px;height:17px")}</button></div>`).join("")}</div>
     <div class="sum total"><span>Jumlah</span><span class="mono">${rm2(cartTotal())}</span></div>
-    <div class="earn">${icon("gift","width:18px;height:18px")}Bila diterima: +${Math.min(n,CONFIG.stampTarget-S.stamps)||0} cop &amp; +${fmt(n*P)} point</div>
+    <div class="earn">${icon("gift","width:18px;height:18px")}Bila diterima: +${Math.max(0,Math.min(n,CONFIG.stampTarget-S.stamps))} cop &amp; +${fmt(n*P)} point</div>
     ${checkoutHTML()}
     <div class="btn-row sheet-foot"><button class="btn ghost" data-action="close" data-go="menu">Tambah lagi</button><button class="btn red" data-action="placeOrder" ${shopState().open?"":"disabled"}>${shopState().pre?"Pra-pesan":"Buat pesanan"}</button></div>`);
 }
@@ -1393,10 +1396,10 @@ function checkoutHTML(){
   if(ckPay==="DuitNow" && !SHOP.qr) ckPay="Kaunter";
   return `
     <div class="ck"><div class="ck-h">${icon("pin")}Lokasi pickup</div>
-      <div class="ck-box">${esc(shopAddr())}${SHOP.maps?` · <a href="${esc(SHOP.maps)}" target="_blank" rel="noopener">Maps</a>`:""}</div></div>
+      <div class="ck-box">${esc(shopAddr())}${/^https:\/\//i.test(SHOP.maps||"")?` · <a href="${esc(SHOP.maps)}" target="_blank" rel="noopener">Maps</a>`:""}</div></div>
     <div class="ck"><div class="ck-h">${icon("clock")}Masa pickup</div>
       ${st.pre ? `<div class="ck-info">${icon("clock")}<span>Kedai tutup sekarang. Anda boleh <b>pra-pesan untuk ${esc(st.pre.day)}</b>. Pesanan disediakan pada masa pickup yang dipilih.</span></div>` : ""}
-      ${st.open ? `<select class="ck-sel" id="ckTime" aria-label="Masa pickup">${opts.map(([v,l])=>`<option value="${v}" ${v===ckTime?"selected":""}>${esc(l)}</option>`).join("")}</select>`
+      ${st.open ? `<select class="ck-sel" id="ckTime" aria-label="Masa pickup">${opts.map(([v,l])=>`<option value="${esc(v)}" ${v===ckTime?"selected":""}>${esc(l)}</option>`).join("")}</select>`
                 : `<div class="ck-warn">${esc(st.label)}. Pesanan boleh dibuat semasa waktu pickup.</div>`}</div>
     <div class="ck"><div class="ck-h">${icon("wallet")}Bayaran</div>
       <div class="pay">
@@ -1433,12 +1436,14 @@ async function placeOrder(){
   let orders=[]; try{ orders=JSON.parse(localStorage.getItem(SHARED.orders)||"[]"); }catch(e){}
   placing = true; $$('[data-action="placeOrder"]').forEach(b=>{ b.disabled=true; b.textContent="Menghantar…"; });
   let no;
-  try{ no = window.RN?.nextOrderNo ? await window.RN.nextOrderNo() : "A"+String(100+orders.length+1).slice(-3); }
-  finally{ placing = false; }
-  if(pay==="DuitNow"){
-    try{ await saveProof(no, ckProof); }
-    catch(e){ toast("Gagal hantar bukti bayaran. Semak internet dan cuba lagi."); openCart(); return; }
-  }
+  try{
+    const maxDemoNo = orders.reduce((m,o)=>{ const x=/^A(\d+)$/.exec(o&&o.no||""); return x?Math.max(m,+x[1]):m; }, 100);
+    no = window.RN?.nextOrderNo ? await window.RN.nextOrderNo() : "A"+(maxDemoNo+1);
+    if(pay==="DuitNow"){
+      try{ await saveProof(no, ckProof); }
+      catch(e){ toast("Gagal hantar bukti bayaran. Semak internet dan cuba lagi."); openCart(); return; }
+    }
+  } finally { placing = false; }
   try{ orders=JSON.parse(localStorage.getItem(SHARED.orders)||"[]"); }catch(e){ orders=[]; }
   const order={no,ts:Date.now(),memberId:S.memberId,name:S.name||"Ahli",phone:S.phone||"",items:cart.map(c=>({name:c.name,opts:c.opts,price:c.price})),total,status:"Baru",pickup,pay,proof:pay==="DuitNow"};
   orders.unshift(order); try{ localStorage.setItem(SHARED.orders,JSON.stringify(orders.slice(0,200))); }catch(e){}
@@ -1458,7 +1463,7 @@ function showOrder(no){
   let o; try{ o=JSON.parse(localStorage.getItem(SHARED.orders)||"[]").find(x=>x.no===no); }catch(e){}
   if(!o) return;
   const idx=Math.max(0,ORDER_STEPS.indexOf(o.status)), done=isClosed(o), rej=o.status==="Ditolak";
-  openSheet(`<div class="center" id="orderView" data-no="${o.no}">
+  openSheet(`<div class="center" id="orderView" data-no="${esc(o.no)}">
     <div class="icon-sq" style="margin:4px auto 12px;background:${rej?"#B3261E":"var(--brand)"}">${icon(rej?"x":"bag")}</div>
     <h2>Pesanan #${esc(o.no)}</h2>
     <p>${o.items.length} item · <b class="mono">${rm2(o.total)}</b></p>

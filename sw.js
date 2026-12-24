@@ -1,6 +1,6 @@
 /* Service worker — cache app shell supaya boleh dibuka luar talian.
    Naikkan VERSION setiap kali anda kemas kini index.html. */
-const VERSION = "rumangopi-v4.10.2";
+const VERSION = "rumangopi-v4.10.3";
 const SHELL = ["./", "./index.html", "./admin.html", "./menu.js", "./shop.js", "./firebase-config.js", "./firebase-sync.js", "./firebase-media.js", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/logo-circle.png"];
 
@@ -15,6 +15,7 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
+  try { if (new URL(req.url).pathname.startsWith("/api/")) return; } catch (_) {}
   // Halaman: network dahulu, fallback cache. Aset lain: cache dahulu.
   if (req.mode === "navigate") {
     e.respondWith(fetch(req).then(r => { const copy = r.clone(); caches.open(VERSION).then(c => c.put(req, copy)); return r; })

@@ -863,7 +863,7 @@ function liveDB(map){
     const hist=Array.isArray(m.history)?m.history:[];
     members.push({id:m.memberId,name:m.name||"Ahli",phone:m.phone||"",points:+m.points||0,lifetime:+m.lifetime||0,stamps:+m.stamps||0,redeemed:+m.redeemed||0,
       last:hist.reduce((a,h)=>Math.max(a,h.ts||0),0),joined:m.joined||m.updatedAt||Date.now()});
-    hist.forEach(h=>tx.push({ts:h.ts,id:m.memberId,k:h.p>0?"buy":(h.p<0||/kad c[aou]p|percuma/i.test(h.t))?"redeem":"adjust",t:h.t,p:h.p,n:h.n||(h.p>0?Math.max(1,Math.round(h.p/SETTINGS.pointsPerPurchase)):0)}));
+    hist.forEach(h=>tx.push({ts:h.ts,id:m.memberId,k:h.p>0?"buy":(h.p<0||/kad c[aou]p|percuma/i.test(h.t))?"redeem":"adjust",t:h.t,p:h.p,n:h.n||(h.p>0?(SETTINGS.pointsPerPurchase>0?Math.max(1,Math.round(h.p/SETTINGS.pointsPerPurchase)):1):0)}));
   });
   return {members,tx,live:true};
 }
@@ -905,7 +905,7 @@ const allMembers=()=>LIVE?DB.members:[custAsMember(),...DB.members];
 const getMember=id=>allMembers().find(m=>m.id===id);
 function allTx(){
   if(LIVE) return [...DB.tx].sort((a,b)=>b.ts-a.ts);
-  const c=CUST.history.map(h=>({ts:h.ts,id:CUST.memberId,k:h.p>0?"buy":(h.p<0||/kad c[aou]p|percuma/i.test(h.t))?"redeem":"adjust",t:h.t,p:h.p,n:h.n||(h.p>0?Math.max(1,Math.round(h.p/SETTINGS.pointsPerPurchase)):0)}));
+  const c=CUST.history.map(h=>({ts:h.ts,id:CUST.memberId,k:h.p>0?"buy":(h.p<0||/kad c[aou]p|percuma/i.test(h.t))?"redeem":"adjust",t:h.t,p:h.p,n:h.n||(h.p>0?(SETTINGS.pointsPerPurchase>0?Math.max(1,Math.round(h.p/SETTINGS.pointsPerPurchase)):1):0)}));
   return [...DB.tx,...c].sort((a,b)=>b.ts-a.ts);
 }
 /* Ubah ahli — tulis ke tempat yang betul */
@@ -913,8 +913,8 @@ function updateMember(id,fn,txEntry,silent){
   if(LIVE){
     const m=DB.members.find(x=>x.id===id); if(!m) return;
     fn(m); if(txEntry){DB.tx.unshift({...txEntry,id}); m.last=txEntry.ts;}   // paparan segera
-    Promise.resolve(window.RN.txMember(id,fn,txEntry)).then(()=>{                // simpan atomik ke Firebase
-      if(txEntry && !silent) window.RN.notify("member.update",{memberId:id,text:`${txEntry.t}${txEntry.p?` (${txEntry.p>0?"+":""}${txEntry.p} point)`:""}`});
+    Promise.resolve(window.RN.txMember(id,fn,txEntry)).then(res=>{                // simpan atomik ke Firebase
+      if(res && res.committed && txEntry && !silent) window.RN.notify("member.update",{memberId:id,text:`${txEntry.t}${txEntry.p?` (${txEntry.p>0?"+":""}${txEntry.p} point)`:""}`});
     });
     return;
   }
@@ -999,7 +999,7 @@ function renderOverview(){
     <span class="pts">${fmt(m.lifetime)}</span></div>`).join("");
 }
 function feedRow(name,sub,p){
-  return `<div class="feed-row"><div class="av">${esc(name[0])}</div><div class="t"><b>${esc(name)}</b><span>${sub}</span></div>
+  return `<div class="feed-row"><div class="av">${esc(String(name||"A")[0])}</div><div class="t"><b>${esc(name)}</b><span>${sub}</span></div>
   <span class="pts ${p>0?"plus":p<0?"minus":""}">${p>0?"+":""}${p?fmt(p):"—"}</span></div>`;
 }
 function drawBars(el,data){
@@ -1092,11 +1092,11 @@ function checkVoucher(){
   const code=$("#voucherIn").value.trim().toUpperCase(); const box=$("#voucherRes");
   if(code.length<4){box.innerHTML="";toast("Masukkan kod baucar");return;}
   const list=read(ADMIN.keys.vouchers,[]), v=list.find(x=>x.code===code);
-  if(!v){box.innerHTML=`<div class="voucher-res"><span class="status bad">Kod tidak sah</span><p class="note" style="margin:6px 0 0">Pastikan pelanggan menebus dari app dalam pelayar yang sama (mod demo).</p></div>`;return;}
+  if(!v){box.innerHTML=`<div class="voucher-res"><span class="status bad">Kod tidak sah</span><p class="note" style="margin:6px 0 0">${LIVE?"Pastikan kod baucar tepat dan belum tamat tempoh.":"Pastikan pelanggan menebus dari app dalam pelayar yang sama (mod demo)."}</p></div>`;return;}
   const expired=Date.now()>v.exp;
   const st=v.used?`<span class="status warn">Telah digunakan ${ago(v.used)}</span>`:expired?`<span class="status bad">Tamat tempoh</span>`:`<span class="status ok">Sah · tamat ${new Date(v.exp).toLocaleTimeString("ms-MY",{hour:"2-digit",minute:"2-digit"})}</span>`;
   box.innerHTML=`<div class="voucher-res ${!v.used&&!expired?"ok":""}"><b>${esc(v.reward)}</b><div class="note" style="margin-bottom:8px">${esc(v.name)} · <span class="mono">${fmtId(v.id)}</span></div>${st}
-    ${!v.used&&!expired?`<button class="btn red block" style="margin-top:12px" data-action="useVoucher" data-code="${code}">${icon("check")}Sahkan &amp; serahkan</button>`:""}</div>`;
+    ${!v.used&&!expired?`<button class="btn red block" style="margin-top:12px" data-action="useVoucher" data-code="${esc(code)}">${icon("check")}Sahkan &amp; serahkan</button>`:""}</div>`;
 }
 function useVoucher(code){
   const list=read(ADMIN.keys.vouchers,[]), v=list.find(x=>x.code===code); if(!v||v.used) return;
@@ -1179,7 +1179,7 @@ function openMember(id){
 function adjust(id){
   const amt=parseInt($("#adjAmt").value,10), why=$("#adjWhy").value.trim()||"Pelarasan admin";
   if(!amt){toast("Masukkan jumlah point");return;}
-  const m=getMember(id); if(amt<0&&m.points+amt<0){toast("Point tidak mencukupi");return;}
+  const m=getMember(id); if(!m) return; if(amt<0&&m.points+amt<0){toast("Point tidak mencukupi");return;}
   updateMember(id,x=>{x.points+=amt;if(amt>0)x.lifetime+=amt;},{ts:Date.now(),k:"adjust",t:why,p:amt,n:0});
   toast(`${amt>0?"+":""}${amt} point untuk ${m.name.split(" ")[0]}`); openMember(id); renderScreen();
 }
@@ -1241,7 +1241,7 @@ function moveReward(id,d){
 function deleteReward(id){ const r=REWARDS.find(x=>x.id===id); if(!r) return;
   if(REWARDS.length<=1){ toast("Mesti ada sekurang-kurangnya satu ganjaran. Sembunyikan (suis) jika tidak mahu dipaparkan."); return; }
   if(!confirm(`Padam ganjaran "${r.name}"?`)) return; REWARDS=REWARDS.filter(x=>x.id!==id); saveRewards(); closeSheet(); renderRewards(); toast("Ganjaran dipadam"); }
-function toggleReward(id){ const r=REWARDS.find(x=>x.id===id); r.active=r.active===false; saveRewards(); renderRewards(); toast(r.active?"Ganjaran diaktifkan":"Ganjaran disembunyikan"); }
+function toggleReward(id){ const r=REWARDS.find(x=>x.id===id); if(!r) return; r.active=r.active===false; saveRewards(); renderRewards(); toast(r.active?"Ganjaran diaktifkan":"Ganjaran disembunyikan"); }
 
 /* =========================================================
    TETAPAN
@@ -1255,9 +1255,10 @@ function renderSettings(){
   $("#setStamp").value=SETTINGS.stampTarget; $("#setPts").value=SETTINGS.pointsPerPurchase; $("#setPtsApp").value=appPts(); $("#setStampReward").value=SETTINGS.stampReward||"Minuman Percuma";
   const c=SHOPX.load();
   $("#setAddr").value=c.address; $("#setMaps").value=c.maps; $("#setQrName").value=c.qrName; $("#setWa").value=c.whatsapp||"";
-  const ph=$("#qrPh"); ph.classList.toggle("has",!!c.qr);
-  ph.innerHTML = c.qr ? `<img src="${c.qr}" alt="DuitNow QR">` : "Belum ada QR";
-  $("#qrRm").hidden=!c.qr; $("#qrBtnTxt").textContent = c.qr ? "Tukar QR" : "Muat naik QR";
+  const ph=$("#qrPh"), validQr=typeof c.qr==="string"&&c.qr.startsWith("data:image/");
+  ph.classList.toggle("has",validQr);
+  ph.innerHTML = validQr ? `<img src="${c.qr}" alt="DuitNow QR">` : "Belum ada QR";
+  $("#qrRm").hidden=!validQr; $("#qrBtnTxt").textContent = validQr ? "Tukar QR" : "Muat naik QR";
 }
 function saveShop(){
   const c=SHOPX.load(), maps=$("#setMaps").value.trim();
@@ -1309,10 +1310,12 @@ function pickupPreview(){
     : pre ? `<span>Tiada slot hari ini · pra-pesanan dibuka untuk ${pre.day}: ${SHOPX.fmt12(pre.list[0])} – ${SHOPX.fmt12(pre.list.at(-1))}</span>` : `<span>Tiada slot hari ini</span>`;
 }
 document.addEventListener("click",e=>{
-  const sw=e.target.closest("[data-pkday]"); if(sw){ const h=PK.hours[+sw.dataset.pkday]; h.open=!h.open; renderPickup(); return; }
+  if(!PK) return;
+  const sw=e.target.closest("[data-pkday]"); if(sw){ const h=PK.hours[+sw.dataset.pkday]; if(h){ h.open=!h.open; renderPickup(); } return; }
   if(e.target.closest("#pkPause")){ PK.paused=!PK.paused; renderPickup(); }
 });
 document.addEventListener("input",e=>{
+  if(!PK) return;
   const t=e.target.closest("[data-pkf]"); if(t&&t.value){ PK.hours[+t.dataset.d][t.dataset.pkf]=t.value; pickupPreview(); return; }
   if(e.target.id==="pkPrep"){ PK.prep=Math.max(0,Math.min(120,parseInt(e.target.value,10)||0)); pickupPreview(); }
 });
@@ -1379,7 +1382,7 @@ function renderPromoAdmin(){
   loadMedia();
   $("#promoGrid").innerHTML = PROMOS.map((p,i)=>`
     <div class="tile pm-card ${p.active===false?"off":""}">
-      <div class="pm-img"><img src="${p.img}" alt="">${p.badge?`<span class="tagp">${esc(p.badge)}</span>`:""}${p.title||p.sub?`<div class="cap">${p.title?`<b>${esc(p.title)}</b>`:""}${p.sub?`<span>${esc(p.sub)}</span>`:""}</div>`:""}</div>
+      <div class="pm-img"><img src="${typeof p.img==="string"&&p.img.startsWith("data:image/")?p.img:""}" alt="">${p.badge?`<span class="tagp">${esc(p.badge)}</span>`:""}${p.title||p.sub?`<div class="cap">${p.title?`<b>${esc(p.title)}</b>`:""}${p.sub?`<span>${esc(p.sub)}</span>`:""}</div>`:""}</div>
       <div class="pm-body">
         <div class="note">${p.link?.type==="product"?`Buka item: <b>${esc(MENU.find(x=>x.id===p.link.value)?.name||"(item dipadam)")}</b>`:p.link?.type==="url"?`Buka pautan: ${esc(p.link.value)}`:"Tiada tindakan bila ditekan"}</div>
         <div class="row">
@@ -1421,7 +1424,7 @@ function editPromo(i, img){
 }
 function pmPreview(){
   const t=$("#pmTitle")?.value.trim(), s=$("#pmSub")?.value.trim(), b=$("#pmBadge")?.value.trim();
-  $("#pmPrev").innerHTML=`<div class="pm-img" style="height:100%"><img src="${pmDraft.img}" alt="">${b?`<span class="tagp">${esc(b)}</span>`:""}${t||s?`<div class="cap">${t?`<b style="font-size:17px">${esc(t)}</b>`:""}${s?`<span>${esc(s)}</span>`:""}</div>`:""}</div>`;
+  $("#pmPrev").innerHTML=`<div class="pm-img" style="height:100%"><img src="${typeof pmDraft.img==="string"&&pmDraft.img.startsWith("data:image/")?pmDraft.img:""}" alt="">${b?`<span class="tagp">${esc(b)}</span>`:""}${t||s?`<div class="cap">${t?`<b style="font-size:17px">${esc(t)}</b>`:""}${s?`<span>${esc(s)}</span>`:""}</div>`:""}</div>`;
 }
 function savePromo(){
   const d=pmDraft; if(!d) return;
@@ -1590,7 +1593,7 @@ function renderMenuAdmin(){
         <button class="btn ghost sm" data-action="editProduct" data-p="${p.id}">${icon("edit","width:16px;height:16px")}Edit</button></div></div>
     </div>`;}).join("") || `<div class="tile empty">Belum ada produk. Tekan "Tambah produk".</div>`;
 }
-function toggleProduct(id){ const p=MENU.find(x=>x.id===id); p.active=p.active===false; saveMenu(); renderMenuAdmin(); toast(p.active?"Produk dipaparkan":"Produk disembunyikan"); }
+function toggleProduct(id){ const p=MENU.find(x=>x.id===id); if(!p) return; p.active=p.active===false; saveMenu(); renderMenuAdmin(); toast(p.active?"Produk dipaparkan":"Produk disembunyikan"); }
 
 let draft=null, draftIsNew=false;
 function editProduct(id){
@@ -1660,8 +1663,8 @@ function renderDraft(){
 $("#sheetBody").addEventListener("input",e=>{
   if(!draft) return; const t=e.target, d=t.dataset;
   if(d.pf) draft[d.pf]= d.pf==="price" ? Math.max(0,parseFloat(t.value)||0) : t.value;
-  if(d.gf) draft.groups[+d.g][d.gf]=t.value;
-  if(d.of){ const o=draft.groups[+d.g].options[+d.o]; o[d.of]= d.of==="price" ? Math.max(0,parseFloat(t.value)||0) : t.value; }
+  if(d.gf && draft.groups[+d.g]) draft.groups[+d.g][d.gf]=t.value;
+  if(d.of){ const o=draft.groups[+d.g]?.options?.[+d.o]; if(o) o[d.of]= d.of==="price" ? Math.max(0,parseFloat(t.value)||0) : t.value; }
 });
 $("#sheetBody").addEventListener("click",e=>{
   const b=e.target.closest("[data-ed]"); if(!b||!draft||b.disabled) return;
@@ -1695,10 +1698,11 @@ document.addEventListener("change",async e=>{
 function saveProduct(){
   if(!draft.name.trim()){ toast("Isi nama produk"); return; }
   for(const g of draft.groups){
-    g.options=g.options.filter(o=>o.name.trim());
-    if(!g.name.trim()||!g.options.length){ toast("Setiap kumpulan perlu nama dan sekurang-kurangnya satu pilihan"); return; }
+    const validOpts=(g.options||[]).filter(o=>String(o.name||"").trim());
+    if(!String(g.name||"").trim()||!validOpts.length){ toast("Setiap kumpulan perlu nama dan sekurang-kurangnya satu pilihan"); return; }
   }
-  draft.name=draft.name.trim(); draft.price=+Number(draft.price).toFixed(2);
+  draft.groups.forEach(g=>{ g.name=g.name.trim(); g.options=g.options.filter(o=>o.name.trim()); });
+  draft.name=draft.name.trim(); draft.price=+Number(draft.price||0).toFixed(2);
   if(!draft.groups.some(g=>g.priceMode==="set") && draft.price>0){
     const sus=draft.groups.find(g=>g.type==="single" && g.options.length && g.options.every(o=>(+o.price||0)>=draft.price) && Math.min(...g.options.map(o=>+o.price||0))===draft.price);
     if(sus && confirm(`Harga dalam "${sus.name}" nampak macam harga penuh (${sus.options.map(o=>`${o.name} RM${(+o.price).toFixed(2)}`).join(", ")}), sama dengan harga asas RM${draft.price.toFixed(2)}.\n\nJadikan "${sus.name}" sebagai harga item supaya tidak dikira dua kali?`)){
@@ -1778,7 +1782,8 @@ function previewOrder(no){
     : ORDER_FLOW[o.status]?`<button class="btn red block" style="margin-top:14px" data-action="advanceOrder" data-no="${esc(o.no)}">${icon("check")}${ORDER_FLOW[o.status][1]}</button>`:""}`, true);
   if(o.pay==="DuitNow"&&o.proof) loadProof(no).then(img=>{
     const box=$("#pvProof"); if(!box) return;
-    box.innerHTML = img ? `<div class="note" style="margin-bottom:8px">Bukti bayaran DuitNow · semak jumlah <b class="mono">${rmf(o.total)}</b> (tekan untuk besarkan)</div><img src="${img}" alt="Bukti bayaran" id="pvImg">` : `<div class="note">Bukti bayaran tidak dijumpai</div>`;
+    const safeImg = typeof img==="string" && img.startsWith("data:image/") ? img : "";
+    box.innerHTML = safeImg ? `<div class="note" style="margin-bottom:8px">Bukti bayaran DuitNow · semak jumlah <b class="mono">${rmf(o.total)}</b> (tekan untuk besarkan)</div><img src="${safeImg}" alt="Bukti bayaran" id="pvImg">` : `<div class="note">Bukti bayaran tidak dijumpai</div>`;
     $("#pvImg")?.addEventListener("click",e=>e.currentTarget.classList.toggle("big"));
   }).catch(()=>{ const box=$("#pvProof"); if(box) box.innerHTML=`<div class="note">Gagal memuatkan bukti bayaran</div>`; });
 }
